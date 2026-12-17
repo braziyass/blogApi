@@ -3,6 +3,7 @@ package com.emsi.blog.auth;
 import org.springframework.stereotype.Service;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.web.reactive.function.client.WebClient;
+import org.springframework.web.reactive.function.client.WebClientResponseException;
 import reactor.core.publisher.Mono;
 
 import lombok.RequiredArgsConstructor;
@@ -31,6 +32,14 @@ public class EmailService {
     @Value("${spring.mail.api.url:https://send.api.mailtrap.io/api/send}")
     private String mailtrapApiUrl;
 
+    // When set, emails go through Brevo (no custom domain needed: the sender
+    // address only has to be verified in Brevo). Otherwise Mailtrap is used.
+    @Value("${brevo.api-key:${BREVO_API_KEY:}}")
+    private String brevoApiKey;
+
+    @Value("${brevo.api-url:https://api.brevo.com/v3/smtp/email}")
+    private String brevoApiUrl;
+
     private final WebClient.Builder webClientBuilder;
 
     /**
@@ -58,35 +67,61 @@ public class EmailService {
             user.getFirstName(), verifyUrl, verifyUrl, verifyUrl
         );
 
-        Map<String, Object> emailRequest = Map.of(
-            "from", Map.of(
-                "email", mailFrom,
-                "name", mailFromName
-            ),
-            "to", List.of(Map.of("email", to)),
-            "subject", subject,
-            "html", htmlBody
-        );
-
         try {
-            WebClient webClient = webClientBuilder
-                .baseUrl(mailtrapApiUrl)
-                .defaultHeader("Authorization", "Bearer " + mailtrapToken)
-                .defaultHeader("Content-Type", "application/json")
-                .build();
-
-            Mono<String> response = webClient.post()
-                .bodyValue(emailRequest)
-                .retrieve()
-                .bodyToMono(String.class);
-
-            response.block(); // blocking call for simplicity
-            System.out.println("✅ Verification email sent via Mailtrap API to " + to);
+            if (brevoApiKey != null && !brevoApiKey.isBlank()) {
+                sendViaBrevo(to, subject, htmlBody);
+                System.out.println("✅ Verification email sent via Brevo to " + to);
+            } else {
+                sendViaMailtrap(to, subject, htmlBody);
+                System.out.println("✅ Verification email sent via Mailtrap API to " + to);
+            }
             return true;
+        } catch (WebClientResponseException ex) {
+            System.err.println("❌ Error sending verification email to " + to + ": " + ex.getMessage()
+                + " - " + ex.getResponseBodyAsString());
+            return false;
         } catch (Exception ex) {
             System.err.println("❌ Error sending verification email to " + to + ": " + ex.getMessage());
             ex.printStackTrace();
             return false;
         }
+    }
+
+    private void sendViaBrevo(String to, String subject, String htmlBody) {
+        Map<String, Object> emailRequest = Map.of(
+            "sender", Map.of("email", mailFrom, "name", mailFromName),
+            "to", List.of(Map.of("email", to)),
+            "subject", subject,
+            "htmlContent", htmlBody
+        );
+
+        webClientBuilder.build().post()
+            .uri(brevoApiUrl)
+            .header("api-key", brevoApiKey)
+            .header("Content-Type", "application/json")
+            .header("Accept", "application/json")
+            .bodyValue(emailRequest)
+            .retrieve()
+            .bodyToMono(String.class)
+            .block();
+    }
+
+    private void sendViaMailtrap(String to, String subject, String htmlBody) {
+        Map<String, Object> emailRequest = Map.of(
+            "from", Map.of("email", mailFrom, "name", mailFromName),
+            "to", List.of(Map.of("email", to)),
+            "subject", subject,
+            "html", htmlBody
+        );
+
+        Mono<String> response = webClientBuilder.build().post()
+            .uri(mailtrapApiUrl)
+            .header("Authorization", "Bearer " + mailtrapToken)
+            .header("Content-Type", "application/json")
+            .bodyValue(emailRequest)
+            .retrieve()
+            .bodyToMono(String.class);
+
+        response.block(); // blocking call for simplicity
     }
 }
