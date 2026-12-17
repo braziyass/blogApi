@@ -38,10 +38,13 @@ public class CloudinaryService {
     private final String cloudName;
     private final String apiKey;
     private final String apiSecret;
+    private final String uploadPreset;
 
     public CloudinaryService(WebClient.Builder builder,
                              @Value("${cloudinary.url:${CLOUDINARY_URL:}}") String cloudinaryUrl,
-                             @Value("${cloudinary.api-secret:${CLOUDINARY_API_SECRET:}}") String separateSecret) {
+                             @Value("${cloudinary.api-secret:${CLOUDINARY_API_SECRET:}}") String separateSecret,
+                             @Value("${cloudinary.cloud-name:${CLOUDINARY_CLOUD_NAME:}}") String cloudNameSetting,
+                             @Value("${cloudinary.upload-preset:${CLOUDINARY_UPLOAD_PRESET:}}") String uploadPreset) {
         this.webClient = builder.build();
         String name = null, key = null, secret = null;
         if (cloudinaryUrl != null && !cloudinaryUrl.isBlank()) {
@@ -65,16 +68,26 @@ public class CloudinaryService {
                 log.error("CLOUDINARY_URL is not in the form cloudinary://API_KEY:API_SECRET@CLOUD_NAME");
             }
         }
+        if (name == null && cloudNameSetting != null && !cloudNameSetting.isBlank()) {
+            name = cloudNameSetting.trim();
+        }
+        this.uploadPreset = uploadPreset == null || uploadPreset.isBlank() ? null : uploadPreset.trim();
         this.cloudName = name;
         this.apiKey = key;
         this.apiSecret = secret;
         if (isEnabled()) {
-            log.info("Image uploads go to Cloudinary (cloud '{}')", cloudName);
+            log.info("Image uploads go to Cloudinary (cloud '{}', {})", cloudName,
+                    isSigned() ? "signed" : "unsigned preset '" + this.uploadPreset + "'");
         }
     }
 
+    /** Signed mode (API key + secret) or unsigned mode (cloud name + unsigned upload preset). */
     public boolean isEnabled() {
-        return cloudName != null && apiKey != null && apiSecret != null;
+        return cloudName != null && (isSigned() || uploadPreset != null);
+    }
+
+    private boolean isSigned() {
+        return apiKey != null && apiSecret != null;
     }
 
     /** Uploads an image into the given folder and returns its public HTTPS URL. */
@@ -93,9 +106,14 @@ public class CloudinaryService {
                 return filename;
             }
         });
-        params.forEach(body::part);
-        body.part("api_key", apiKey);
-        body.part("signature", sign(params));
+        if (isSigned()) {
+            params.forEach(body::part);
+            body.part("api_key", apiKey);
+            body.part("signature", sign(params));
+        } else {
+            body.part("upload_preset", uploadPreset);
+            body.part("folder", folder);
+        }
 
         Map<String, Object> response = webClient.post()
                 .uri("https://api.cloudinary.com/v1_1/{cloud}/image/upload", cloudName)
@@ -114,6 +132,11 @@ public class CloudinaryService {
     public void deleteByUrl(String url) {
         String publicId = publicIdFromUrl(url);
         if (publicId == null) {
+            return;
+        }
+        if (!isSigned()) {
+            // Deleting needs the API secret; in unsigned mode the image simply stays in the media library.
+            log.info("Not deleting {} from Cloudinary: no API secret configured", publicId);
             return;
         }
         String timestamp = String.valueOf(System.currentTimeMillis() / 1000);
