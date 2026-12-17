@@ -11,7 +11,11 @@ import com.fasterxml.jackson.databind.jsontype.BasicPolymorphicTypeValidator;
 import lombok.extern.slf4j.Slf4j;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.cache.Cache;
 import org.springframework.cache.CacheManager;
+import org.springframework.cache.annotation.CachingConfigurer;
+import org.springframework.cache.interceptor.CacheErrorHandler;
+import org.springframework.cache.support.NoOpCacheManager;
 import org.springframework.cache.annotation.EnableCaching;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -33,7 +37,7 @@ import java.time.Duration;
 @Configuration
 @EnableCaching
 @RequiredArgsConstructor
-public class RedisConfig {
+public class RedisConfig implements CachingConfigurer {
 
     private final ObjectMapper objectMapper;
 
@@ -58,6 +62,10 @@ public class RedisConfig {
     @Value("${spring.redis.cache.ttl:10}")
     private long cacheTtlMinutes;
 
+    // Set CACHE_ENABLED=false to run without Redis (every read goes to the database).
+    @Value("${app.cache.enabled:${CACHE_ENABLED:true}}")
+    private boolean cacheEnabled;
+
     @Bean
     public LettuceConnectionFactory redisConnectionFactory() {
         RedisConnectionProperties props = parseRedisProperties();
@@ -69,6 +77,11 @@ public class RedisConfig {
 
     @Bean
     public CacheManager cacheManager(LettuceConnectionFactory redisConnectionFactory) {
+        if (!cacheEnabled) {
+            log.warn("Caching disabled (CACHE_ENABLED=false): Redis is not used");
+            return new NoOpCacheManager();
+        }
+
         ObjectMapper redisMapper = objectMapper.copy();
         
         BasicPolymorphicTypeValidator ptv = BasicPolymorphicTypeValidator.builder()
@@ -91,6 +104,35 @@ public class RedisConfig {
                 .cacheDefaults(config)
                 .transactionAware()
                 .build();
+    }
+
+    /**
+     * If Redis is unreachable, log and fall through to the database instead of
+     * failing the request.
+     */
+    @Override
+    public CacheErrorHandler errorHandler() {
+        return new CacheErrorHandler() {
+            @Override
+            public void handleCacheGetError(RuntimeException e, Cache cache, Object key) {
+                log.warn("Cache get failed on {}: {}", cache.getName(), e.getMessage());
+            }
+
+            @Override
+            public void handleCachePutError(RuntimeException e, Cache cache, Object key, Object value) {
+                log.warn("Cache put failed on {}: {}", cache.getName(), e.getMessage());
+            }
+
+            @Override
+            public void handleCacheEvictError(RuntimeException e, Cache cache, Object key) {
+                log.warn("Cache evict failed on {}: {}", cache.getName(), e.getMessage());
+            }
+
+            @Override
+            public void handleCacheClearError(RuntimeException e, Cache cache) {
+                log.warn("Cache clear failed on {}: {}", cache.getName(), e.getMessage());
+            }
+        };
     }
 
     private RedisConnectionProperties parseRedisProperties() {
