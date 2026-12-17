@@ -14,17 +14,17 @@ import lombok.RequiredArgsConstructor;
 public class UserService {
 
     private final UserRepository userRepository;
-    private final S3Service s3Service;
+    private final StorageService storageService;
 
     @Transactional
     public User updateProfilePicture(Integer userId, String profilePictureUrl) {
         User user = userRepository.findById(userId)
                 .orElseThrow(() -> new UsernameNotFoundException("User not found"));
 
-        // Delete old profile picture from S3 if exists
+        // Delete the old profile picture if there is one
         if (user.getProfilePictureUrl() != null && !user.getProfilePictureUrl().isEmpty()) {
             try {
-                s3Service.deleteFileByUrl(user.getProfilePictureUrl());
+                storageService.deleteByUrl(user.getProfilePictureUrl());
             } catch (Exception e) {
                 // Log error but continue
                 System.err.println("Failed to delete old profile picture: " + e.getMessage());
