@@ -40,6 +40,10 @@ public class EmailService {
     @Value("${brevo.api-url:https://api.brevo.com/v3/smtp/email}")
     private String brevoApiUrl;
 
+    // Where the verification link points: the front end's /verify page.
+    @Value("${app.frontend-url:${FRONTEND_URL:https://blog-front-labrazi.onrender.com}}")
+    private String frontendUrl;
+
     private final WebClient.Builder webClientBuilder;
 
     /**
@@ -50,13 +54,13 @@ public class EmailService {
         if (!mailEnabled) {
             System.out.println("⚠️ Email disabled - skipping verification email for " + user.getEmail());
             System.out.println("📧 Verification token: " + token);
-            System.out.println("🔗 Verify URL: https://blog-oawu.onrender.com/api/auth/verify?token=" + token);
+            System.out.println("🔗 Verify URL: " + frontendUrl + "/verify?token=" + token);
             return true;
         }
 
         String to = user.getEmail();
         String subject = "Please verify your account";
-        String verifyUrl = "https://blog-oawu.onrender.com/api/auth/verify?token=" + token;
+        String verifyUrl = frontendUrl + "/verify?token=" + token;
         String htmlBody = String.format(
             "<h2>Hi %s,</h2>" +
             "<p>Please verify your account by clicking the button below:</p>" +
