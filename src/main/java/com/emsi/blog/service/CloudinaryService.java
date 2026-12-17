@@ -45,7 +45,9 @@ public class CloudinaryService {
         String name = null, key = null, secret = null;
         if (cloudinaryUrl != null && !cloudinaryUrl.isBlank()) {
             try {
-                URI uri = URI.create(cloudinaryUrl.trim());
+                // Accept the dashboard's line as-is, with or without the "CLOUDINARY_URL=" prefix or quotes.
+                String value = cloudinaryUrl.trim().replaceFirst("^CLOUDINARY_URL=", "").replace("\"", "").replace("'", "").trim();
+                URI uri = URI.create(value);
                 String[] creds = uri.getUserInfo().split(":", 2);
                 key = creds[0];
                 secret = creds[1];
