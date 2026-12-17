@@ -40,7 +40,8 @@ public class CloudinaryService {
     private final String apiSecret;
 
     public CloudinaryService(WebClient.Builder builder,
-                             @Value("${cloudinary.url:${CLOUDINARY_URL:}}") String cloudinaryUrl) {
+                             @Value("${cloudinary.url:${CLOUDINARY_URL:}}") String cloudinaryUrl,
+                             @Value("${cloudinary.api-secret:${CLOUDINARY_API_SECRET:}}") String separateSecret) {
         this.webClient = builder.build();
         String name = null, key = null, secret = null;
         if (cloudinaryUrl != null && !cloudinaryUrl.isBlank()) {
@@ -52,6 +53,14 @@ public class CloudinaryService {
                 key = creds[0];
                 secret = creds[1];
                 name = uri.getHost();
+                // The dashboard copies the URL with the secret masked as "*****": take it from its own setting then.
+                if (separateSecret != null && !separateSecret.isBlank()) {
+                    secret = separateSecret.trim();
+                }
+                if (secret.isBlank() || secret.contains("*")) {
+                    log.error("CLOUDINARY_URL has no usable API secret: set CLOUDINARY_API_SECRET");
+                    secret = null;
+                }
             } catch (Exception e) {
                 log.error("CLOUDINARY_URL is not in the form cloudinary://API_KEY:API_SECRET@CLOUD_NAME");
             }
