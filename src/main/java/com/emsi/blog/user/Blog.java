@@ -32,7 +32,12 @@ public class Blog {
         }
     }
 
+    @Column(columnDefinition = "TEXT")
     private String content;
+
+    @org.hibernate.annotations.CreationTimestamp
+    @Column(name = "created_at", updatable = false)
+    private java.time.Instant createdAt;
 
     @Column(name = "number_likes")
     private int numberLikes;

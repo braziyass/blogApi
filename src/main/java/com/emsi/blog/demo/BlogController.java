@@ -4,10 +4,8 @@ import lombok.RequiredArgsConstructor;
 
 // import org.hibernate.sql.Update;
 import org.springframework.http.ResponseEntity;
-import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.*;
-import org.springframework.web.bind.annotation.ControllerAdvice;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 
 // import com.emsi.blog.auth.AuthenticationResponse;
@@ -16,7 +14,6 @@ import com.emsi.blog.dto.CommentDTO;
 import com.emsi.blog.dto.LikeDTO;
 import com.emsi.blog.dto.UpdatedUserDTO;
 import com.emsi.blog.dto.UserDTO;
-import com.emsi.blog.user.Comment;
 import com.emsi.blog.user.Like;
 // import com.emsi.blog.user.UserRepository;
 
@@ -58,8 +55,7 @@ public class BlogController {
     public ResponseEntity<LikeDTO> likeBlog(@PathVariable("publicId") String publicId, HttpServletRequest request) {
         String token = extractToken(request);
         Like like = blogService.likeBlogByPublicId(publicId, token);
-        LikeDTO likeDTO = new LikeDTO(like.getUser().getFirstName(), like.getUser().getLastName());
-        return ResponseEntity.ok(likeDTO);
+        return ResponseEntity.ok(blogService.toLikeDTO(like));
     }
 
     @DeleteMapping("/{publicId}/like")
@@ -72,9 +68,16 @@ public class BlogController {
     @PostMapping("/{publicId}/comment")
     public ResponseEntity<CommentDTO> commentOnBlog(@PathVariable("publicId") String publicId, @RequestBody String content, HttpServletRequest request) {
         String token = extractToken(request);
-        Comment comment = blogService.commentOnBlogByPublicId(publicId, content, token);
-        CommentDTO commentDTO = new CommentDTO(comment.getContent(), comment.getUser().getFirstName(), comment.getUser().getLastName());
-        return ResponseEntity.ok(commentDTO);
+        return ResponseEntity.ok(blogService.commentOnBlogByPublicId(publicId, content, token));
+    }
+
+    @DeleteMapping("/{publicId}/comments/{commentId}")
+    public ResponseEntity<Void> deleteComment(@PathVariable("publicId") String publicId,
+                                              @PathVariable("commentId") Long commentId,
+                                              HttpServletRequest request) {
+        String token = extractToken(request);
+        blogService.deleteComment(publicId, commentId, token);
+        return ResponseEntity.noContent().build();
     }
 
     @GetMapping
@@ -164,13 +167,46 @@ class UnauthenticatedException extends RuntimeException {
     }
 }
 
-// Global handler that redirects unauthenticated requests to the authenticate endpoint
-@ControllerAdvice
+// Turn service errors into JSON responses with a useful status and message,
+// instead of letting them fall through to /error (which shows up as a 401).
+@RestControllerAdvice
 class GlobalExceptionHandler {
     @ExceptionHandler(UnauthenticatedException.class)
-    public ResponseEntity<Void> handleUnauthenticated(UnauthenticatedException ex) {
-        HttpHeaders headers = new HttpHeaders();
-        headers.set("Location", "/api/auth/authenticate");
-        return new ResponseEntity<>(headers, HttpStatus.FOUND); // 302 redirect
+    public ResponseEntity<java.util.Map<String, String>> handleUnauthenticated(UnauthenticatedException ex) {
+        return error(HttpStatus.UNAUTHORIZED, "Please log in first");
+    }
+
+    @ExceptionHandler(IllegalArgumentException.class)
+    public ResponseEntity<java.util.Map<String, String>> handleBadRequest(IllegalArgumentException ex) {
+        return error(HttpStatus.BAD_REQUEST, ex.getMessage());
+    }
+
+    @ExceptionHandler(org.springframework.http.converter.HttpMessageNotReadableException.class)
+    public ResponseEntity<java.util.Map<String, String>> handleUnreadable(Exception ex) {
+        return error(HttpStatus.BAD_REQUEST, "Invalid request body");
+    }
+
+    @ExceptionHandler(RuntimeException.class)
+    public ResponseEntity<java.util.Map<String, String>> handleRuntime(RuntimeException ex) {
+        String msg = ex.getMessage() == null ? "Unexpected error" : ex.getMessage();
+        String lower = msg.toLowerCase();
+        HttpStatus status;
+        if (lower.contains("not found")) {
+            status = HttpStatus.NOT_FOUND;
+        } else if (lower.contains("not authorized")) {
+            status = HttpStatus.FORBIDDEN;
+        } else if (lower.contains("already")) {
+            status = HttpStatus.CONFLICT;
+        } else if (lower.contains("jwt") || lower.contains("token")) {
+            status = HttpStatus.UNAUTHORIZED;
+            msg = "Your session has expired, please log in again";
+        } else {
+            status = HttpStatus.BAD_REQUEST;
+        }
+        return error(status, msg);
+    }
+
+    private static ResponseEntity<java.util.Map<String, String>> error(HttpStatus status, String message) {
+        return ResponseEntity.status(status).body(java.util.Map.of("message", message));
     }
 }
